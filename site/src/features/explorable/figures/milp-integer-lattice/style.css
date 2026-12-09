@@ -6,3 +6,10 @@
 .ex-table.milp-table td { white-space: nowrap; }
 .milp-state { display: block; color: var(--ex-ink-soft); font-size: var(--type-label); font-weight: 400; }
 .milp-glyph { margin-right: 0.35rem; vertical-align: middle; }
+.milp-stage-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.25rem 0.75rem; }
+.milp-limits { color: var(--ex-ink-soft); font-size: var(--type-label); font-weight: 500; font-variant-numeric: tabular-nums; }
+.milp-strip { display: flex; flex-wrap: wrap; gap: 0.4rem 0.75rem; padding: 0.5rem 0.65rem; border: 1px solid var(--ex-line); border-radius: 6px; background: var(--ex-ground); font-size: var(--type-label); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.milp-chip { display: inline-flex; align-items: center; color: var(--ex-ink); }
+.milp-chip-bad { color: var(--ex-red); }
+.milp-chip-ok { color: var(--ex-teal-ink); }
+.milp-chip-best { color: var(--ex-teal-ink); }
