@@ -2,6 +2,8 @@
 
 最適化の定式化・手法・実装・根拠をつなぐ、版つきのデータ駆動 Optimization Atlas。
 
+GitHub の運用は `~/github-rules.md`。
+
 人が使う情報（起動、検証）は [`README.md`](README.md)、変更の種類ごとの手順は [`docs/adding-knowledge.md`](docs/adding-knowledge.md) にある。記事と動く図を作る前に [`docs/writing-articles.md`](docs/writing-articles.md) を読む。
 
 ## 読者に届けるもの
@@ -70,15 +72,21 @@
 - 学習経路のステップは、それぞれ答える問いを持ち、自分の前提より前に来ない。
 - 推薦の出力を変えるときは、その変化を示す回帰ケースを足す。
 
-## 先にメンテナーに相談すること
+## 品質ゲート
 
-次は公開済みデータセットの版・引用・互換性に関わり、あとから戻しにくい。決める前に相談する。
+- 日常：変えた面に対応する最小のタスク（`uv run optimization-compass validate content`、`validate gallery` など。変更の種類ごとの対応は [`docs/adding-knowledge.md`](docs/adding-knowledge.md) の表）。
+- スキーマ、推薦ロジック、生成器、実行可能問題、リリースを変えたとき：`uv run optimization-compass validate tier-b` / `tier-c`。
+- main に入れる前：main 向けの PR で自動で回る CI（`.github/workflows/ci.yml`。変更面に対応する検証、site build、生成データの drift 確認、Pages artifact のローカル検証）が通ること。
+
+## 先に聞くこと
+
+次は公開済みデータセットの版・引用・互換性に関わり、あとから戻しにくい。決める前に本人に相談する。
 
 - 新しい stable ID の名前空間や、スキーマの欄が要りそうなとき。
 - release の版上げや migration の順序。
 - 新しい renderer や artifact contract の版。
 
-## リリース
+## 本番への反映（リリース）
 
 - 公開（GitHub Pages への deploy、dataset の publish、release catalog の更新）は、普段の記事や seed の編集に混ぜない。Pages に deploy するのは手動の `.github/workflows/pages-deploy.yml`（workflow_dispatch）だけ。
 - `src/optimization_compass/resources/problem-suite.json` の変更はリリースの境界を越える。release authority を更新し、staged の SQLite とサイトを作って publish し、`CITATION.cff` と dataset card を作り直す。普段の site export は、seed と runtime の SQLite の食い違いをわざと拒む。
