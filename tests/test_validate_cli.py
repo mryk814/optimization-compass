@@ -32,13 +32,36 @@ runner = CliRunner()
 ROOT = Path(__file__).parents[1]
 
 
+VALIDATE_RUN = 'uv run --frozen optimization-compass validate "$env:VALIDATION_TASK"'
+DRIFT_RUN_LINES = [
+    "$PSNativeCommandUseErrorActionPreference = $true",
+    'uv run --frozen optimization-compass export-site-data --output "$env:RUNNER_TEMP/site-data"',
+    'git diff --no-index --name-status -- site/public/data "$env:RUNNER_TEMP/site-data"',
+    "uv run --frozen python scripts/sync_readme_facts.py --check",
+    "uv run --frozen python scripts/repository_size.py --check",
+    "git diff --exit-code -- data site/public/data src/optimization_compass/resources "
+    "site/package-lock.json uv.lock",
+]
+STAMP_RUN_LINES = [
+    "$PSNativeCommandUseErrorActionPreference = $true",
+    "uv run --frozen python scripts/pages_artifact.py stamp `",
+    '  --root site/dist --commit-sha "$env:COMMIT_SHA" --base-path /optimization-compass/',
+    "uv run --frozen python scripts/pages_artifact.py verify-local `",
+    '  --root site/dist --expected-commit-sha "$env:COMMIT_SHA"',
+]
+
+
+def _workflow_text(name: str) -> str:
+    return (ROOT / ".github/workflows" / name).read_text(encoding="utf-8")
+
+
 def _pr_workflow() -> dict:
-    return yaml.load((ROOT / ".github/workflows/ci.yml").read_text(), Loader=yaml.BaseLoader)
+    return yaml.load(_workflow_text("ci.yml"), Loader=yaml.BaseLoader)
 
 
-def test_pr_workflow_runs_the_required_check_for_every_main_pull_request() -> None:
+def test_pr_workflow_runs_the_required_check_for_every_main_push() -> None:
     workflow = _pr_workflow()
-    assert workflow["on"] == {"pull_request": {"branches": ["main"]}}
+    assert workflow["on"] == {"push": {"branches": ["main"]}, "workflow_dispatch": ""}
     assert workflow["permissions"] == {"contents": "read"}
     assert set(workflow["jobs"]) == {"validate_pages_artifact"}
     job = workflow["jobs"]["validate_pages_artifact"]
@@ -58,10 +81,25 @@ def test_pr_workflow_runs_the_required_check_for_every_main_pull_request() -> No
     }
 
 
+@pytest.mark.parametrize("name", ["ci.yml", "pages-deploy.yml"])
+def test_workflows_run_only_trusted_code_on_the_self_hosted_runner(name: str) -> None:
+    # The runner is the owner's PC and the repository is public: no fork code may reach it.
+    workflow = yaml.load(_workflow_text(name), Loader=yaml.BaseLoader)
+    assert set(workflow["on"]) <= {"push", "workflow_dispatch"}
+    assert set(workflow["on"].get("push", {})) <= {"branches"}
+    assert workflow["on"].get("push", {}).get("branches", ["main"]) == ["main"]
+    assert "concurrency" in workflow
+    for job in workflow["jobs"].values():
+        assert job["runs-on"] == "self-hosted"
+        assert "timeout-minutes" in job
+        # The PC's PATH resolves bash to WSL, so every run step is PowerShell.
+        assert job["defaults"]["run"]["shell"] == "pwsh"
+        for step in job["steps"]:
+            assert "shell" not in step
+
+
 def _pages_deploy_workflow() -> dict:
-    return yaml.load(
-        (ROOT / ".github/workflows/pages-deploy.yml").read_text(), Loader=yaml.BaseLoader
-    )
+    return yaml.load(_workflow_text("pages-deploy.yml"), Loader=yaml.BaseLoader)
 
 
 def test_pages_deploy_workflow_is_dispatch_only_and_gates_publication() -> None:
@@ -82,38 +120,42 @@ def test_pages_deploy_workflow_is_dispatch_only_and_gates_publication() -> None:
     assert deploy["permissions"] == {"contents": "read", "pages": "write", "id-token": "write"}
     assert deploy["concurrency"] == {"group": "github-pages", "cancel-in-progress": "false"}
     assert deploy["environment"]["name"] == "github-pages"
-    assert "secrets." not in (ROOT / ".github/workflows/pages-deploy.yml").read_text()
+    assert "secrets." not in _workflow_text("pages-deploy.yml")
 
 
 def test_pages_deploy_workflow_validates_tier_b_before_publishing_the_artifact() -> None:
     steps = _pages_deploy_workflow()["jobs"]["validate_pages_artifact"]["steps"]
     validation = next(step for step in steps if step.get("name", "").startswith("Run the"))
     assert validation["env"] == {"VALIDATION_TASK": "tier-b"}
-    assert validation["run"] == 'uv run --frozen optimization-compass validate "$VALIDATION_TASK"'
+    assert validation["run"] == VALIDATE_RUN
     drift = next(step for step in steps if step.get("name", "").startswith("Verify generated"))
-    assert drift["run"].splitlines() == [
-        'uv run --frozen optimization-compass export-site-data --output "$RUNNER_TEMP/site-data"',
-        'diff --recursive --brief site/public/data "$RUNNER_TEMP/site-data"',
-        "uv run --frozen python scripts/sync_readme_facts.py --check",
-        "uv run --frozen python scripts/repository_size.py --check",
-        "git diff --exit-code -- data site/public/data src/optimization_compass/resources "
-        "site/package-lock.json uv.lock",
-    ]
+    assert drift["run"].splitlines() == DRIFT_RUN_LINES
     stamped = next(step for step in steps if step.get("name", "").startswith("Stamp"))
     assert stamped["env"] == {"COMMIT_SHA": "${{ github.sha }}"}
-    assert stamped["run"].splitlines()[:4] == [
-        "uv run --frozen python scripts/pages_artifact.py stamp \\",
-        '  --root site/dist --commit-sha "$COMMIT_SHA" --base-path /optimization-compass/',
-        "uv run --frozen python scripts/pages_artifact.py verify-local \\",
-        '  --root site/dist --expected-commit-sha "$COMMIT_SHA"',
-    ]
+    assert stamped["run"].splitlines()[:5] == STAMP_RUN_LINES
+    archived = next(step for step in steps if step.get("name", "").startswith("Archive"))
+    assert archived["if"] == "github.ref == 'refs/heads/main'"
+    # Same archive as actions/upload-pages-artifact: the dist root, without .git/.github/dotfiles.
+    assert archived["run"].splitlines()[1] == (
+        '& "$env:SystemRoot\\System32\\tar.exe" -cvf "$env:RUNNER_TEMP\\artifact.tar" '
+        "-C site/dist --exclude=.git --exclude=.github --exclude='.[^/]*' ."
+    )
     upload = next(
-        step for step in steps if "uses" in step and step["uses"].startswith("actions/upload-pages")
+        step
+        for step in steps
+        if "uses" in step and step["uses"].startswith("actions/upload-artifact")
     )
     assert upload["if"] == "github.ref == 'refs/heads/main'"
     assert upload["with"]["name"] == "github-pages"
-    assert upload["with"]["path"] == "site/dist"
-    assert steps.index(validation) < steps.index(drift) < steps.index(stamped) < steps.index(upload)
+    assert upload["with"]["path"] == "${{ runner.temp }}/artifact.tar"
+    assert upload["with"]["if-no-files-found"] == "error"
+    assert (
+        steps.index(validation)
+        < steps.index(drift)
+        < steps.index(stamped)
+        < steps.index(archived)
+        < steps.index(upload)
+    )
 
 
 def test_pages_deploy_workflow_browsers_and_smokes_the_validated_artifact() -> None:
@@ -127,15 +169,18 @@ def test_pages_deploy_workflow_browsers_and_smokes_the_validated_artifact() -> N
     assert downloaded["with"] == {"name": "github-pages", "path": ".pages-artifact"}
     extracted = next(step for step in browser_steps if step.get("name", "").startswith("Extract"))
     assert extracted["run"].splitlines() == [
-        "rm -rf site/dist",
-        "mkdir -p site/dist",
-        "tar -xf .pages-artifact/artifact.tar -C site/dist",
-        "test -f site/dist/deployment.json",
+        "$PSNativeCommandUseErrorActionPreference = $true",
+        "Remove-Item -Recurse -Force site/dist -ErrorAction SilentlyContinue",
+        "New-Item -ItemType Directory -Force site/dist | Out-Null",
+        '& "$env:SystemRoot\\System32\\tar.exe" -xf .pages-artifact/artifact.tar -C site/dist',
+        "if (-not (Test-Path site/dist/deployment.json)) "
+        "{ throw 'site/dist/deployment.json is missing' }",
     ]
     journeys = next(
         step for step in browser_steps if step.get("name", "").startswith("Run critical")
     )
     assert journeys["run"].splitlines() == [
+        "$PSNativeCommandUseErrorActionPreference = $true",
         "npm run test:e2e:critical",
         "npm run test:e2e:artifact -- e2e/accessibility.spec.ts --project=chromium-desktop",
     ]
@@ -144,22 +189,20 @@ def test_pages_deploy_workflow_browsers_and_smokes_the_validated_artifact() -> N
     assert deploy_actions == [
         "actions/deploy-pages",
         "actions/checkout",
-        "actions/setup-python",
     ]
     smoke = next(step for step in deploy_steps if step.get("name", "").startswith("Smoke"))
-    smoke_run = smoke["run"].splitlines()
-    assert smoke_run[0] == "python scripts/pages_artifact.py smoke-remote \\"
-    assert smoke_run[1] == '  --base-url "${{ steps.deployment.outputs.page_url }}" \\'
-    assert smoke_run[2] == (
-        '  --expected-commit-sha "${{ needs.validate_pages_artifact.outputs.commit_sha }}" \\'
-    )
-    assert smoke_run[3] == (
-        '  --expected-dataset-version "${{ needs.validate_pages_artifact'
-        '.outputs.dataset_version }}" \\'
-    )
-    assert smoke_run[4:] == [
-        "  --attempts 10 \\",
-        "  --delay-seconds 6 \\",
+    assert smoke["env"] == {
+        "PAGE_URL": "${{ steps.deployment.outputs.page_url }}",
+        "COMMIT_SHA": "${{ needs.validate_pages_artifact.outputs.commit_sha }}",
+        "DATASET_VERSION": "${{ needs.validate_pages_artifact.outputs.dataset_version }}",
+    }
+    assert smoke["run"].splitlines() == [
+        "uv run --no-project --python 3.12 python scripts/pages_artifact.py smoke-remote `",
+        '  --base-url "$env:PAGE_URL" `',
+        '  --expected-commit-sha "$env:COMMIT_SHA" `',
+        '  --expected-dataset-version "$env:DATASET_VERSION" `',
+        "  --attempts 10 `",
+        "  --delay-seconds 6 `",
         "  --timeout-seconds 20",
     ]
 
@@ -167,16 +210,13 @@ def test_pages_deploy_workflow_browsers_and_smokes_the_validated_artifact() -> N
 def test_pr_workflow_uses_locked_dependencies_and_read_only_checkout() -> None:
     steps = _pr_workflow()["jobs"]["validate_pages_artifact"]["steps"]
     actions = [step for step in steps if "uses" in step]
-    assert [step["uses"].split("@", 1)[0] for step in actions] == [
-        "actions/checkout",
-        "astral-sh/setup-uv",
-        "actions/setup-node",
-    ]
+    # The self-hosted runner uses the PC's uv and Node instead of setup-* actions.
+    assert [step["uses"].split("@", 1)[0] for step in actions] == ["actions/checkout"]
     assert actions[0]["with"] == {"fetch-depth": "0", "persist-credentials": "false"}
-    assert actions[1]["with"]["python-version"] == "3.12"
-    assert actions[2]["with"]["node-version"] == "24"
+    assert _pr_workflow()["jobs"]["validate_pages_artifact"]["env"] == {"UV_PYTHON": "3.12"}
     install = next(step["run"] for step in steps if step.get("name", "").startswith("Install"))
     assert install.splitlines() == [
+        "$PSNativeCommandUseErrorActionPreference = $true",
         "uv lock --check",
         "uv sync --frozen --all-extras --all-groups",
         "npm --prefix site ci",
@@ -190,20 +230,20 @@ def test_pr_workflow_uses_locked_dependencies_and_read_only_checkout() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "secrets." not in (ROOT / ".github/workflows/ci.yml").read_text()
+    assert "secrets." not in _workflow_text("ci.yml")
 
 
 def test_pr_workflow_selects_and_runs_the_authoritative_registry_task() -> None:
     steps = _pr_workflow()["jobs"]["validate_pages_artifact"]["steps"]
     selection = next(step for step in steps if step.get("id") == "validation")
-    assert selection["env"] == {"BASE_REF": "${{ github.base_ref }}"}
+    assert selection["env"] == {"BASE_REF": "${{ github.event.before || 'HEAD~1' }}"}
     assert (
         "uv run --frozen optimization-compass select-validation-task "
-        '--base-ref "origin/$BASE_REF" --format task'
+        '--base-ref "$env:BASE_REF" --format task'
     ) in selection["run"]
     validation = next(step for step in steps if step.get("name", "").startswith("Run the"))
     assert validation["env"] == {"VALIDATION_TASK": "${{ steps.validation.outputs.task }}"}
-    assert validation["run"] == 'uv run --frozen optimization-compass validate "$VALIDATION_TASK"'
+    assert validation["run"] == VALIDATE_RUN
     assert steps.index(selection) < steps.index(validation)
 
 
@@ -211,7 +251,7 @@ def test_pr_workflow_selects_and_runs_the_authoritative_registry_task() -> None:
 def test_pr_workflow_build_fallback_follows_the_registry(task: str) -> None:
     steps = _pr_workflow()["jobs"]["validate_pages_artifact"]["steps"]
     selection = next(step for step in steps if step.get("id") == "validation")
-    source = selection["run"].split("<<'PY' >> \"$GITHUB_OUTPUT\"\n", 1)[1].rsplit("\nPY", 1)[0]
+    source = selection["run"].split("@'\n", 1)[1].rsplit("\n'@", 1)[0]
     result = subprocess.run(
         [sys.executable, "-c", source],
         cwd=ROOT,
@@ -229,22 +269,10 @@ def test_pr_workflow_verifies_drift_and_the_actual_built_artifact() -> None:
     steps = _pr_workflow()["jobs"]["validate_pages_artifact"]["steps"]
     build = next(step for step in steps if "if" in step)
     drift = next(step for step in steps if step.get("name", "").startswith("Verify generated"))
-    assert drift["run"].splitlines() == [
-        'uv run --frozen optimization-compass export-site-data --output "$RUNNER_TEMP/site-data"',
-        'diff --recursive --brief site/public/data "$RUNNER_TEMP/site-data"',
-        "uv run --frozen python scripts/sync_readme_facts.py --check",
-        "uv run --frozen python scripts/repository_size.py --check",
-        "git diff --exit-code -- data site/public/data src/optimization_compass/resources "
-        "site/package-lock.json uv.lock",
-    ]
+    assert drift["run"].splitlines() == DRIFT_RUN_LINES
     artifact = steps[-1]
     assert artifact["env"] == {"COMMIT_SHA": "${{ github.sha }}"}
-    assert artifact["run"].splitlines() == [
-        "uv run --frozen python scripts/pages_artifact.py stamp \\",
-        '  --root site/dist --commit-sha "$COMMIT_SHA" --base-path /optimization-compass/',
-        "uv run --frozen python scripts/pages_artifact.py verify-local \\",
-        '  --root site/dist --expected-commit-sha "$COMMIT_SHA"',
-    ]
+    assert artifact["run"].splitlines() == STAMP_RUN_LINES
     assert steps.index(build) < steps.index(drift) < steps.index(artifact)
 
 
