@@ -1,17 +1,19 @@
-# Pages artifact verification
+# Pages artifact verification and deployment
 
-The `Validate and build Pages artifact` check runs on PRs targeting `main`, including updates to
-open PRs. It selects the authoritative validation task, builds the site once, compares an isolated
-data export with the
-committed public data, and stamps and verifies the actual local build. It has read-only repository
-permissions and does not upload or deploy an artifact. Only PR events trigger this workflow;
-standalone push events do not.
+Two workflows touch the Pages artifact. Neither runs on a push event.
 
-There is no automatic Pages deployment. Existing public Pages content may still be served, but it
-is not evidence that the current source commit has been published.
+- `Pull request validation` (`.github/workflows/ci.yml`) runs on PRs targeting `main`, including
+  updates to open PRs. It selects the authoritative validation task, builds the site once, compares
+  an isolated data export with the committed public data, and stamps and verifies the local build.
+  It has read-only repository permissions and never uploads or deploys.
+- `Validated Pages deploy` (`.github/workflows/pages-deploy.yml`) is the only way to publish. Start it
+  by hand (`workflow_dispatch`) from `main`, after the dataset release is validated. It runs `tier-b`,
+  stamps and verifies the artifact, runs the browser journeys and axe scans against that exact
+  artifact, deploys it, and smoke-checks the public site against the deployed commit and dataset
+  version. Run from any other ref, it validates and builds but does not upload or deploy.
 
-The artifact and checkpoint scripts remain available for explicit validation and publication work.
-They do not establish a deployment pipeline or change repository settings.
+If any gate fails, nothing is deployed and the previous deployment keeps serving. The workflow
+defines no rollback step.
 
 ## Verify one built artifact
 
@@ -35,17 +37,15 @@ same verified directory for browser checks and any separately authorized publica
 
 ## Verify a published site
 
-After an authorized deployment, `scripts/pages_artifact.py smoke-remote` checks public deployment
-identity, data assets, license paths, and application-shell availability. HTTP requests do not send
-URL fragments, so this check does not prove client-side route rendering or accessibility; those
-belong to the browser suite against the built artifact.
+The deploy job runs `scripts/pages_artifact.py smoke-remote` itself. To check a site later, run it
+by hand: it checks public deployment identity, data assets, license paths, and application-shell
+availability. HTTP requests do not send URL fragments, so this check does not prove client-side route
+rendering or accessibility; those belong to the browser suite against the built artifact.
 
 `scripts/pages_checkpoint.py` compares the local/remote commit, recorded workflow runs, and public
-identity. Its default workflow lookup describes the former `Validated CI and Pages` deployment
-workflow. The current PR-only validation workflow does not prove publication. A missing deployment
-run or stale public identity remains a blocker, not a reason to assume publication succeeded or to
-rerun historical deployment jobs.
+identity. Its default workflow is `ci.yml` (pull request validation), so a passing run there does not
+prove publication; pass the deploy workflow name to check a deployment. A missing deployment run or a
+stale public identity is a blocker, not a reason to assume publication succeeded.
 
 Do not upload a different tree after validation, stamp an unrelated SHA, or bypass an identity
-failure. Publication and recovery require an explicit current process; this guide does not authorize
-a deploy, a workflow restoration, or a repository-settings change.
+failure.
