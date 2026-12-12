@@ -605,8 +605,10 @@ Do not publish as an incidental step in a prose, Gallery, or ordinary content PR
 
 The focused commands are intentionally small. `tier-b` and `tier-c` are for changes that can alter
 canonical data, executable behavior, generated artifacts, or release identity. Run the broader proof
-locally while editing. PRs targeting `main` select and run the authoritative task from the same
-registry, then build and verify the site artifact without automatic deployment. `--list` shows a
+locally while editing; before merging, run the task that
+`optimization-compass select-validation-task --base-ref origin/main` names. After a push to `main`,
+the main validation workflow selects and runs the authoritative task from the same registry, then
+builds and verifies the site artifact without automatic deployment. `--list` shows a
 task's checks and `--format json` is available for automation.
 
 For ordinary edits, use the focused command in the matrix. For a contract or release change, use
