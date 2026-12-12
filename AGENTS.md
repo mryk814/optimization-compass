@@ -76,7 +76,8 @@ GitHub の運用は `~/github-rules.md`。
 
 - 日常：変えた面に対応する最小のタスク（`uv run optimization-compass validate content`、`validate gallery` など。変更の種類ごとの対応は [`docs/adding-knowledge.md`](docs/adding-knowledge.md) の表）。
 - スキーマ、推薦ロジック、生成器、実行可能問題、リリースを変えたとき：`uv run optimization-compass validate tier-b` / `tier-c`。
-- main に入れる前：main 向けの PR で自動で回る CI（`.github/workflows/ci.yml`。変更面に対応する検証、site build、生成データの drift 確認、Pages artifact のローカル検証）が通ること。
+- main に入れる前：`uv run optimization-compass select-validation-task --base-ref origin/main --format task` で選ばれたタスクを `uv run optimization-compass validate <task>` で手元で通す（README「Validation」。site build、生成データの drift 確認、Pages artifact の検証は `.github/workflows/ci.yml` の手順を参照）。PR 向けの CI は無い。
+- main に入れた後：`ci.yml`（Main validation）が main への push と手動実行で、母艦 PC の self-hosted runner 上で回る。ブランチ保護は PR のステータスチェックを必須にしていない。
 
 ## 先に聞くこと
 
