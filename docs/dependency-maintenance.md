@@ -1,6 +1,6 @@
 # Dependency maintenance
 
-The repository no longer contains Dependabot configuration. The PR-only validation workflow checks
+The repository no longer contains Dependabot configuration. The main validation workflow checks
 locked dependency installation and immutable action pins. Dependency updates and vulnerability
 audits must still be run explicitly; there is no grouped weekly update schedule or automatic
 vulnerability audit in this checkout.

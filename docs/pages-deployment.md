@@ -1,11 +1,15 @@
 # Pages artifact verification and deployment
 
-Two workflows touch the Pages artifact. Neither runs on a push event.
+Two workflows touch the Pages artifact. Both run on the owner's PC through a self-hosted runner.
+Because the repository is public, neither has a pull request trigger: code from forks must never run
+on that PC, so the check before merging is the local validation task that
+`optimization-compass select-validation-task --base-ref origin/main` names.
 
-- `Pull request validation` (`.github/workflows/ci.yml`) runs on PRs targeting `main`, including
-  updates to open PRs. It selects the authoritative validation task, builds the site once, compares
-  an isolated data export with the committed public data, and stamps and verifies the local build.
-  It has read-only repository permissions and never uploads or deploys.
+- `Main validation` (`.github/workflows/ci.yml`) runs on pushes to `main` and on manual dispatch. It
+  selects the authoritative validation task from the pushed range (a dispatch uses the last commit),
+  builds the site once, compares an isolated data export with the committed public data, and stamps
+  and verifies the local build. It has read-only repository permissions and never uploads or
+  deploys.
 - `Validated Pages deploy` (`.github/workflows/pages-deploy.yml`) is the only way to publish. Start it
   by hand (`workflow_dispatch`) from `main`, after the dataset release is validated. It runs `tier-b`,
   stamps and verifies the artifact, runs the browser journeys and axe scans against that exact
@@ -43,7 +47,7 @@ availability. HTTP requests do not send URL fragments, so this check does not pr
 rendering or accessibility; those belong to the browser suite against the built artifact.
 
 `scripts/pages_checkpoint.py` compares the local/remote commit, recorded workflow runs, and public
-identity. Its default workflow is `ci.yml` (pull request validation), so a passing run there does not
+identity. Its default workflow is `ci.yml` (main validation), so a passing run there does not
 prove publication; pass the deploy workflow name to check a deployment. A missing deployment run or a
 stale public identity is a blocker, not a reason to assume publication succeeded.
 
