@@ -1,4 +1,4 @@
-# ADR 0015: Agent access is read-only and delegates to deterministic guidance
+# ADR 0019: Agent access is read-only and delegates to deterministic guidance
 
 - Status: proposed
 - Date: 2026-07-17

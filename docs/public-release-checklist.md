@@ -75,11 +75,12 @@ GitHub Pages artifact.
       existing public loose assets, publish new releases, prove all remote tag targets, verify all
       complete bundles anonymously, then commit catalog/Data UI and cleanup.
 - [ ] GitHub release assets include the manifest and licensed dataset bundle.
-- [ ] GitHub Pages was deployed from the validated artifact.
+- [ ] GitHub Pages was deployed by dispatching `Validated Pages deploy` from `main`
+      ([pages-deployment.md](pages-deployment.md)).
 - [ ] Post-deploy smoke checks confirm routes, data fetches, manifest identity,
       and license links.
 - [ ] Public `deployment.json` matches the validated source commit SHA and dataset version.
 - [ ] `scripts/pages_artifact.py smoke-remote` verifies the expected source SHA and dataset version
-      on the public site. The repository currently has no automatic deployment workflow.
-- [ ] Pages failure and rollback follow [pages-deployment.md](pages-deployment.md); no artifact
-      from another commit or hand-built fallback is uploaded.
+      on the public site (the deploy job runs it too).
+- [ ] A failed deploy leaves the previous deployment serving; fix and dispatch the workflow again.
+      No artifact from another commit or hand-built fallback is uploaded.
